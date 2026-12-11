@@ -71,3 +71,23 @@ export function buildRewriteMessages(history: { role: string; content: string }[
     { role: "user", content: `Conversation:\n${convo}\n\nFollow-up question: ${question}` },
   ];
 }
+
+/** Second attempt after the first answer failed verification: show the model its output and what was wrong. */
+export function buildRepairMessages(
+  original: ChatMessage[],
+  previousOutput: string,
+  reason: "unverified" | "invalid_output",
+): ChatMessage[] {
+  const problem =
+    reason === "invalid_output"
+      ? "Your previous reply was not a valid JSON object in the required format."
+      : 'None of the quotes in your previous reply could be found word-for-word in the cited sources, so every sentence was rejected. Each "quote" must be copied EXACTLY, character for character, from the source it cites. Do not paraphrase, summarise or merge text inside a quote.';
+  return [
+    ...original,
+    { role: "assistant", content: previousOutput.slice(0, 4000) },
+    {
+      role: "user",
+      content: `${problem}\nTry once more with the same sources. If the sources do not contain the answer, set "answerable": false. Respond with ONE JSON object only.`,
+    },
+  ];
+}

@@ -1,4 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { setProvider } from "../src/ai/index.js";
+import { MockProvider } from "../src/ai/mock.js";
+import type { ChatMessage } from "../src/ai/provider.js";
 import { closePool, withUser } from "../src/db/pool.js";
 import { REDACTED_TEXT } from "../src/routes/documents.js";
 import { makeTablePdf } from "./fixtures.js";
@@ -56,6 +59,56 @@ describe("upload → answer with verified citations", () => {
     const { message } = await ask(agent, "Who is the chief executive of the company?");
     expect(message.status).toBe("not_found");
     expect(message.citations.every((c: { kind: string }) => c.kind === "related")).toBe(true);
+  });
+
+  it("gives the model one chance to fix paraphrased quotes, and still verifies the retry", async () => {
+    const { agent } = await signup("a@example.com");
+    await uploadAndProcess(agent, "policy.md", POLICY_V1);
+    const calls: ChatMessage[][] = [];
+    class Paraphraser extends MockProvider {
+      async complete(messages: ChatMessage[]) {
+        if (messages[0].content.includes("TASK:REWRITE")) return super.complete(messages);
+        calls.push(messages);
+        if (calls.length === 1) {
+          return JSON.stringify({ answerable: true, answer: "Staff get twenty days [1].", citations: [{ source: 1, quote: "staff get twenty days off" }] });
+        }
+        return JSON.stringify({
+          answerable: true,
+          answer: "Employees get 20 days of paid annual leave [1].",
+          citations: [{ source: 1, quote: "Employees receive 20 days of paid annual leave per calendar year." }],
+        });
+      }
+    }
+    setProvider(new Paraphraser());
+    try {
+      const { message } = await ask(agent, "How much annual leave do employees get?");
+      expect(calls).toHaveLength(2);
+      expect(calls[1].at(-1)!.content).toMatch(/word-for-word/);
+      expect(message.status).toBe("ok");
+      expect(message.content).toBe("Employees get 20 days of paid annual leave [1].");
+    } finally {
+      setProvider(null);
+    }
+  });
+
+  it("refuses if the retry still can't be verified", async () => {
+    const { agent } = await signup("a@example.com");
+    await uploadAndProcess(agent, "policy.md", POLICY_V1);
+    class AlwaysWrong extends MockProvider {
+      async complete(messages: ChatMessage[]) {
+        if (messages[0].content.includes("TASK:REWRITE")) return super.complete(messages);
+        return JSON.stringify({ answerable: true, answer: "It is 30 days [1].", citations: [{ source: 1, quote: "30 days of leave" }] });
+      }
+    }
+    setProvider(new AlwaysWrong());
+    try {
+      const { message } = await ask(agent, "How much annual leave do employees get?");
+      expect(message.status).toBe("not_found");
+      expect(message.meta.reason).toBe("unverified");
+      expect(message.content).not.toContain("30 days");
+    } finally {
+      setProvider(null);
+    }
   });
 
   it("reports unsupported files and scanned PDFs clearly", async () => {

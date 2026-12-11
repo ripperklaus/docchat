@@ -1,7 +1,7 @@
 import { ai } from "../ai/index.js";
 import { config } from "../config.js";
 import { withUser, type Db } from "../db/pool.js";
-import { buildAnswerMessages, buildRewriteMessages } from "./prompt.js";
+import { buildAnswerMessages, buildRepairMessages, buildRewriteMessages } from "./prompt.js";
 import { retrieve, type RetrievedChunk } from "./retrieve.js";
 import { parseModelAnswer, verifyAnswer } from "./verify.js";
 
@@ -58,9 +58,21 @@ export async function askQuestion(
     }
 
     // 5. Generate, then verify every quote against the source text.
-    const raw = await ai().complete(buildAnswerMessages(standalone, sources), { json: true, maxTokens: 1500 });
-    const model = parseModelAnswer(raw);
-    const verified = verifyAnswer(model, sources);
+    const messages = buildAnswerMessages(standalone, sources);
+    const raw = await ai().complete(messages, { json: true, maxTokens: 1500 });
+    let model = parseModelAnswer(raw);
+    let verified = verifyAnswer(model, sources);
+    // Smaller models often paraphrase "quotes" or break the JSON. Give them exactly one chance to repair.
+    // The retry goes through the same verifier, so this can't let an unverified claim through.
+    if (verified.kind === "not_found" && (verified.reason === "unverified" || verified.reason === "invalid_output")) {
+      const retryRaw = await ai().complete(buildRepairMessages(messages, raw, verified.reason), { json: true, maxTokens: 1500 });
+      const retryModel = parseModelAnswer(retryRaw);
+      const retried = verifyAnswer(retryModel, sources);
+      if (retried.kind === "answer") {
+        model = retryModel;
+        verified = retried;
+      }
+    }
     if (verified.kind === "not_found") {
       return saveAssistant(userId, conversationId, { kind: "not_found", reason: verified.reason }, sources, standalone);
     }
