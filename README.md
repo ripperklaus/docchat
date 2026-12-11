@@ -211,6 +211,7 @@ the surrounding passage with the quote highlighted.
 
 - **PDF parsing**: a generated 4-page PDF. The table comes back as rows of cells on the right page, headings
   are detected, running header/footer removed. An image-only PDF is rejected with a clear message.
+  A generated DOCX keeps its heading, paragraph and table.
 - **Chunking**: table rows never split, header repeated, cross-page table merge, headings and page ranges,
   markdown tables, CSV quoting.
 - **Verification**: exact and typography-insensitive matches; fabricated quotes rejected; unverifiable
