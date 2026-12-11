@@ -55,7 +55,7 @@ export default function CitationPanel({ citation, onClose }: { citation: Citatio
         )}
         {citation.kind === "cited" && (
           <>
-            <p className="mb-1 text-xs font-medium text-slate-500">Quoted text (verified against the document)</p>
+            <p className="mb-1 text-xs font-medium text-slate-500">Supporting text from the document</p>
             <blockquote className="mb-4 border-l-4 border-brand-500 bg-brand-50 px-3 py-2 italic">“{citation.quote}”</blockquote>
           </>
         )}

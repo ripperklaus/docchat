@@ -4,7 +4,7 @@ import { parseDocument } from "../src/ingest/parsers/index.js";
 import { buildLines, linesToBlocks } from "../src/ingest/parsers/pdf.js";
 import { parseCsv, parseText } from "../src/ingest/parsers/text.js";
 import { findSuspiciousInstructions, stripInvisible } from "../src/ingest/safety.js";
-import { parseModelAnswer, verifyAnswer, verifyQuote } from "../src/rag/verify.js";
+import { groundClaim, verifyAnswer } from "../src/rag/verify.js";
 import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow } from "docx";
 import { makeScannedLikePdf, makeTablePdf } from "./fixtures.js";
 
@@ -110,46 +110,50 @@ describe("chunking", () => {
   });
 });
 
-describe("quote verification", () => {
-  const source = "| Plan | Monthly price |\n| Growth | $79 |\nCancellation requires written notice of 60 days before renewal.";
+describe("answer verification (every sentence checked against the source it cites)", () => {
+  const pricing = "| Plan | Monthly price |\n| Growth | $79 |\n| Starter | $19 |\nCancellation requires written notice of 60 days before renewal.";
+  const brief =
+    "● Your repo, with its commit history. ● A way for us to run it: a deployed URL, or one command that starts everything. ● README: how to run it, how it works, the decisions and trade-offs you made.";
 
-  it("accepts exact and typographically different quotes", () => {
-    expect(verifyQuote("Cancellation requires written notice of 60 days", source)).toBe(true);
-    expect(verifyQuote("CANCELLATION  requires written\nnotice of 60 days", source)).toBe(true);
-    expect(verifyQuote("Growth | $79", source)).toBe(true);
-    expect(verifyQuote("Growth $79", source)).toBe(true);
-  });
-
-  it("rejects quotes that aren't in the source", () => {
-    expect(verifyQuote("Cancellation requires written notice of 90 days", source)).toBe(false);
-    expect(verifyQuote("Growth | $99", source)).toBe(false);
-    expect(verifyQuote("", source)).toBe(false);
-  });
-
-  it("drops sentences with unverifiable citations and renumbers the rest", () => {
-    const model = parseModelAnswer(
-      JSON.stringify({
-        answerable: true,
-        answer: "Notice is 60 days [2]. The Growth plan costs $99 [1]. Unsupported claim with no marker.",
-        citations: [
-          { source: 1, quote: "Growth | $99" },
-          { source: 2, quote: "requires written notice of 60 days" },
-        ],
-      }),
+  it("keeps grounded sentences and picks the real supporting text as the quote", () => {
+    const out = verifyAnswer(
+      "You need to submit:\n- Your repo with its commit history [1].\n- A deployed URL or one command that starts everything [1].\n- A README explaining how to run it and how it works [1].",
+      [{ content: brief, heading: "What to submit" }],
     );
-    const out = verifyAnswer(model, [{ content: source }, { content: source }]);
     expect(out.kind).toBe("answer");
     if (out.kind !== "answer") return;
-    expect(out.text).toBe("Notice is 60 days [1].");
-    expect(out.citations).toEqual([{ n: 1, sourceIndex: 1, quote: "requires written notice of 60 days" }]);
-    expect(out.droppedSentences).toBe(2);
+    expect(out.text.split("\n")).toHaveLength(4);
+    expect(out.droppedSentences).toBe(0);
+    expect(brief).toContain(out.citations[0].quote);
   });
 
-  it("returns not_found when nothing can be verified or the model declines", () => {
-    const fabricated = parseModelAnswer('{"answerable":true,"answer":"It is 90 days [1].","citations":[{"source":1,"quote":"90 days"}]}');
-    expect(verifyAnswer(fabricated, [{ content: source }]).kind).toBe("not_found");
-    expect(verifyAnswer(parseModelAnswer('{"answerable":false,"answer":"","citations":[]}'), []).kind).toBe("not_found");
-    expect(verifyAnswer(parseModelAnswer("not json"), []).kind).toBe("not_found");
+  it("rejects changed numbers, wrong table rows, flipped negations and wrong sources", () => {
+    expect(groundClaim("Cancellation requires 90 days written notice [1].", { content: pricing })).toBeNull();
+    expect(groundClaim("The Growth plan costs $19 per month [1].", { content: pricing })).toBeNull();
+    expect(groundClaim("The Growth plan costs $79 per month [1].", { content: pricing })).toContain("$79");
+    expect(groundClaim("Cancellation does not require written notice [1].", { content: pricing })).toBeNull();
+    const out = verifyAnswer("Notice is 60 days before renewal [2]. The Growth plan is $99 [1]. Pizza is served on Fridays.", [
+      { content: pricing },
+      { content: pricing },
+    ]);
+    expect(out.kind).toBe("answer");
+    if (out.kind !== "answer") return;
+    expect(out.text).toBe("Notice is 60 days before renewal [1].");
+    expect(out.citations).toEqual([expect.objectContaining({ n: 1, sourceIndex: 1 })]);
+    expect(out.droppedSentences).toBe(2);
+    expect(groundClaim("The Growth plan costs $79 [1].", { content: "unrelated text about holidays" })).toBeNull();
+  });
+
+  it("understands the citation styles small models produce", () => {
+    const out = verifyAnswer("The Growth plan costs $79 a month [Source 1].", [{ content: pricing }]);
+    expect(out).toMatchObject({ kind: "answer", text: "The Growth plan costs $79 a month [1]." });
+  });
+
+  it("returns not_found when the model declines or nothing can be verified", () => {
+    expect(verifyAnswer("NOT_FOUND", [{ content: pricing }])).toEqual({ kind: "not_found", reason: "model_declined" });
+    expect(verifyAnswer("It is 90 days [1].", [{ content: pricing }])).toEqual({ kind: "not_found", reason: "unverified" });
+    expect(verifyAnswer("The Growth plan costs $79.", [{ content: pricing }])).toEqual({ kind: "not_found", reason: "unverified" });
+    expect(verifyAnswer("", [])).toEqual({ kind: "not_found", reason: "invalid_output" });
   });
 });
 

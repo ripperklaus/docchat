@@ -77,8 +77,8 @@ flowchart LR
   K -->|parse → chunk → embed| C[(chunks<br/>vector + tsvector)]
   K -->|atomic switch| D[(documents.current_version_id)]
   A -->|question| R[Hybrid retrieval<br/>current versions only]
-  R --> L[LLM: JSON answer<br/>+ verbatim quotes]
-  L --> V[Quote verifier]
+  R --> L[LLM: answer with<br/>a citation per sentence]
+  L --> V[Grounding check<br/>per sentence]
   V -->|verified sentences only| M[(messages + citations)]
 ```
 
@@ -126,20 +126,25 @@ flowchart LR
    - fused with Reciprocal Rank Fusion. The top 8 chunks go to the model.
    - If nothing is remotely similar and nothing matches a keyword, the model isn't called at all.
 3. **Generation.** The model gets numbered `<source>` blocks (document, version, pages, section) and strict
-   rules. Sources are data and never instructions. No outside knowledge. Every sentence ends with `[n]`.
-   For every cited source it returns a **verbatim quote**, and an `answerable: false` escape hatch. Output is
-   JSON at temperature 0.
-4. **Verification.** This is the core of the product. Each quote is checked against the actual chunk text
-   (ignoring case, whitespace, typographic quotes and table pipes; allowing `…` elisions and ≥90% in-order
-   token overlap for long quotes, to absorb PDF hyphenation noise). Then:
-   - a sentence whose citations all fail verification is **deleted**, and the UI says "1 statement was
-     removed because it couldn't be matched word-for-word to your documents";
-   - a sentence with no citation is deleted, unless it's a short lead-in ending in ":";
-   - if nothing survives, or the model says it can't answer, the user gets **"No reliable answer found"**
-     plus the 3 closest passages, clearly labeled as possibly not answering the question;
-   - citations are renumbered in reading order;
-   - if *every* quote failed (typical of small local models that paraphrase), the model gets exactly one retry
-     with feedback, and that retry goes through the same verifier.
+   rules. Sources are data and never instructions. No outside knowledge. Every sentence or list item must end
+   with the source that supports it, like `[2]`. Figures are copied exactly. If the sources don't answer it,
+   the model replies `NOT_FOUND`. The output is plain text at temperature 0, which even a 3B local model
+   follows reliably. An earlier version required JSON with verbatim quotes; small models failed that format
+   so often that correct answers were withheld.
+4. **Verification.** This is the core of the product: the model doesn't get the last word. Every sentence
+   is checked against **the passage it cites**. It is kept only if one short span of that passage (1–3
+   sentences, or one table row read with its header row):
+   - contains **every number** in the sentence, so "$99" for "$79" or "30 days" for "60 days" fails;
+   - contains **at least half of its meaningful words**, so the sentence is about what that passage says;
+   - **agrees on negation**, so the sentence can't add or drop a "not".
+
+   Table rows are matched one at a time, so a figure can't be borrowed from the neighbouring row. Then:
+   - sentences that fail are **deleted**, and the UI says how many were removed;
+   - the **quote shown to the user is chosen by code from the real document text**, never typed by the model;
+   - if nothing survives, the model gets exactly one retry with feedback, which goes through the same check;
+   - if that fails too, or the model says `NOT_FOUND`, the user gets **"No reliable answer found"** with the
+     reason and the 3 closest passages;
+   - citations are renumbered in reading order.
 5. **Saving.** Citations are inserted with `INSERT … SELECT FROM chunks JOIN current version`. If the
    document was deleted or replaced while the answer was being generated, the citation can't be inserted and
    the answer is withdrawn ("the document changed while I was answering").
@@ -153,11 +158,11 @@ the surrounding passage with the quote highlighted.
 
 | What users said | Decision |
 |---|---|
-| "A wrong answer is worse than no answer, and I need to see where each answer came from." | Mandatory verbatim quotes, **checked by code, not by the model**. Unverifiable sentences are dropped. "No reliable answer" is a first-class outcome with the closest passages. Citations show document, version and exact page. Temperature 0. |
+| "A wrong answer is worse than no answer, and I need to see where each answer came from." | Every sentence must cite a source and is **checked by code against that source** (numbers, key words, negation). Unsupported sentences are dropped, and the highlighted quote is real document text. "No reliable answer" is a first-class outcome with the closest passages. Citations show document, version and exact page. Temperature 0. |
 | "My documents are private. Nobody else should ever see them, or anything taken from them." | Every user-scoped query runs in `withUser()`, a transaction that does `SET LOCAL ROLE docchat_app` and sets `app.user_id`. **Postgres Row-Level Security** on every user-owned table then hides other users' rows *even if a query forgets its `WHERE user_id`* (a test proves this). Explicit filters stay as well. Raw files are not kept after ingestion. Cookie is httpOnly, SameSite=Lax, same-origin (no CORS surface). |
 | "I often upload a newer version. I can't have answers coming from the old one." | Same name or **Replace** → new version. Retrieval joins on `current_version_id`. The switch happens in the same transaction that purges old chunks. Old answers stay in history but their citations are marked "older version, replaced". |
 | "My files are long PDFs full of tables, not neat text." | Layout-aware PDF extraction, tables rebuilt as rows of cells, header rows repeated in every table chunk, cross-page tables merged, running headers/footers removed, keyword search for exact figures, page-exact citations, scanned pages reported. Limits: 25 MB, 1,000 pages. |
-| "Half my documents were written by other people. I don't always know what's in them." | Document text is treated as untrusted. Delimiters are escaped, the prompt forbids obeying source text, invisible characters are stripped, and instruction-like text is **flagged to the user** on the document card. Quote verification limits what an injected instruction can make the model claim. |
+| "Half my documents were written by other people. I don't always know what's in them." | Document text is treated as untrusted. Delimiters are escaped, the prompt forbids obeying source text, invisible characters are stripped, and instruction-like text is **flagged to the user** on the document card. The grounding check limits what an injected instruction can make the model claim. |
 | "When I delete something, I expect it to be gone." | Hard delete in one transaction: document, all versions, chunks and embeddings (FK cascades). **Past answers that quoted it are redacted**, and "closest passage" snippets from it are removed. Raw bytes are already gone after ingestion. **Account deletion** removes everything the user owns. Tests check the tables afterwards. |
 
 ---
@@ -167,9 +172,13 @@ the surrounding passage with the quote highlighted.
 - **Correctness over speed: no streaming.** Answers are verified before they are shown, so they can't be
   streamed token by token. A typical answer takes a few seconds, and the UI says it is "checking quotes".
   Showing text and then retracting it would undermine trust more than waiting does.
-- **Quote verification proves a quote *exists*, not that it *supports* the sentence.** It reliably stops
-  fabricated figures and invented clauses. It does not catch a real quote attached to a wrong conclusion.
-  The UI pushes users toward the highlighted passage for that reason (see Risks).
+- **The grounding check is lexical, not semantic.** It reliably stops changed figures, borrowed table
+  values, flipped negations and claims about passages that say something else. It cannot prove that a fluent
+  paraphrase draws the *right conclusion* from correct words. The UI pushes users toward the highlighted
+  passage for that reason (see Risks).
+- **Plain-text answers rather than JSON with model-written quotes.** Asking the model to copy exact quotes is
+  stricter on paper, but small local models couldn't do it, so correct answers were withheld. Checking
+  sentences in code, and choosing the quote in code, works with any model.
 - **Exact vector search instead of an ANN index.** With per-user filtering, an HNSW index returns the global
   nearest neighbours and then filters out other users' rows, which silently loses recall. Exact KNN over one
   user's chunks is fast up to around 10⁵ chunks per user, and recall is guaranteed. Switching later to HNSW
@@ -209,10 +218,10 @@ the surrounding passage with the quote highlighted.
 
 ## Biggest risks
 
-1. **Faithful quote, wrong conclusion.** Verification proves the quoted text exists, not that it entails the
-   claim. A model could quote the Starter row and state the Growth price. Next step: an entailment check for
-   each sentence/quote pair (a small NLI model or a second LLM judge), and an evaluation set of questions with
-   known answers from real customer-style documents.
+1. **Right words, wrong conclusion.** The check proves each sentence's figures and key terms come from the
+   cited passage, not that the sentence is a valid inference from it ("must give 60 days' notice" vs "gets 60
+   days of notice"). Next step: an entailment check for each sentence/passage pair (a small NLI model or a
+   second LLM judge), and an evaluation set of questions with known answers.
 2. **Extraction fidelity on messy PDFs.** Merged cells, multi-line cells, rotated tables, footnotes inside
    tables and scanned pages can lose or scramble information *before* retrieval, so the answer is
    "not found" or incomplete. Partially scanned documents are flagged. Partially mangled tables are not.
@@ -241,7 +250,8 @@ the surrounding passage with the quote highlighted.
   A generated DOCX keeps its heading, paragraph and table.
 - **Chunking**: table rows never split, header repeated, cross-page table merge, headings and page ranges,
   markdown tables, CSV quoting.
-- **Verification**: exact and typography-insensitive matches; fabricated quotes rejected; unverifiable
+- **Verification**: grounded list answers kept, with the quote taken from the document; changed numbers, wrong
+  table rows, flipped negations and wrong-source citations rejected; unsupported
   sentences dropped and the rest renumbered; not-found paths.
 - **Isolation**: user B can't list, search, scope to, cite, delete or open user A's documents or
   conversations. A raw `SELECT count(*) FROM chunks` with **no WHERE clause** returns 0 for B (RLS), and
@@ -262,7 +272,7 @@ apps/api/src
   db/          pool (withUser → RLS), migrations (schema + policies)
   ai/          OpenAI-compatible provider, offline mock
   ingest/      parsers (pdf, docx, text/md/csv), chunker, safety, worker
-  rag/         retrieve (hybrid + RRF), prompt, verify (quote checks), answer (orchestration)
+  rag/         retrieve (hybrid + RRF), prompt, verify (per-sentence grounding), answer (orchestration)
   routes/      documents (upload, versions, hard delete), chat
   auth/        signup/login, JWT cookie, requireAuth
 apps/api/test  unit + API integration tests

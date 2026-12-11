@@ -1,108 +1,31 @@
-import { z } from "zod";
+import { contentWords, hasNegation, numbersIn } from "./text.js";
 
 /**
  * "A wrong answer is worse than no answer."
- * The model must back every sentence with a citation AND a verbatim quote from that source.
- * Here we check every quote against the actual chunk text, drop sentences whose citations don't
- * hold up, and fall back to "not found" when nothing survives. The model never gets the last word.
+ *
+ * The model writes a plain answer in which every sentence cites a numbered source, like "... [2]".
+ * That format is easy even for small local models. The model does not get the last word, though:
+ * every sentence is checked here against the passage it cites, and the quote shown to the user is
+ * picked by this code from the real document text, never typed by the model.
+ *
+ * A sentence is kept only if, within one short span (1-3 consecutive sentences/lines) of its cited source:
+ *   1. every number in the sentence appears (no "$99" for "$79", no "30 days" for "60 days");
+ *   2. at least half of its meaningful words appear (it's about what that passage says);
+ *   3. negation agrees (the sentence can't add or drop a "not").
+ * Sentences that fail are removed and counted. If none survive, the answer is withheld.
  */
 
-export const modelAnswerSchema = z.object({
-  answerable: z.boolean(),
-  answer: z.string().default(""),
-  citations: z
-    .array(z.object({ source: z.coerce.number().int(), quote: z.string() }))
-    .default([]),
-  /** What the question asked that the sources don't cover. Shown as a plain note, never as a fact. */
-  gaps: z.string().nullish(),
-});
-export type ModelAnswer = z.infer<typeof modelAnswerSchema>;
-
-export function parseModelAnswer(raw: string): ModelAnswer | null {
-  const candidates = [raw, raw.match(/\{[\s\S]*\}/)?.[0] ?? ""];
-  for (const c of candidates) {
-    try {
-      const parsed = modelAnswerSchema.safeParse(JSON.parse(c));
-      if (parsed.success) return parsed.data;
-    } catch {
-      /* try next */
-    }
-  }
-  return null;
-}
-
-export function normalise(s: string): string {
-  return s
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[‘’‚′]/g, "'")
-    .replace(/[“”„″]/g, '"')
-    .replace(/[‐-―−]/g, "-")
-    .replace(/[|•▪●]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-const tokens = (s: string) => s.match(/[\p{L}\p{N}][\p{L}\p{N}.,%$'/-]*/gu)?.map((t) => t.replace(/[.,]+$/, "")) ?? [];
-
-/** True if `quote` really appears in `source` (whitespace/case/typography-insensitive). */
-export function verifyQuote(quote: string, source: string): boolean {
-  const q = normalise(quote).replace(/^["']|["']$/g, "");
-  const s = normalise(source);
-  if (q.replace(/[^\p{L}\p{N}]/gu, "").length < 3) return false;
-  if (s.includes(q)) return true;
-
-  // Elided quotes: "the tenant shall ... within 30 days" → each part must appear, in order.
-  const parts = q.split(/\s*(?:\.\.\.|…|\[\.\.\.\])\s*/).filter((p) => p.length > 0);
-  if (parts.length > 1 && parts.every((p) => tokens(p).length >= 2)) {
-    let from = 0;
-    let ok = true;
-    for (const p of parts) {
-      const at = s.indexOf(p, from);
-      if (at < 0) {
-        ok = false;
-        break;
-      }
-      from = at + p.length;
-    }
-    if (ok) return true;
-  }
-
-  // Near-verbatim (punctuation/hyphenation drift from PDF extraction): >= 90% of the quote's tokens,
-  // in order, inside a window barely longer than the quote. Only for longer quotes.
-  const qt = tokens(q);
-  if (qt.length < 6) return false;
-  const st = tokens(s);
-  const win = Math.ceil(qt.length * 1.25);
-  for (let start = 0; start < st.length; start++) {
-    if (st[start] !== qt[0] && st[start] !== qt[1]) continue;
-    const window = st.slice(start, start + win);
-    if (lcs(qt, window) >= Math.ceil(qt.length * 0.9)) return true;
-  }
-  return false;
-}
-
-function lcs(a: string[], b: string[]): number {
-  const dp = new Array<number>(b.length + 1).fill(0);
-  for (let i = 1; i <= a.length; i++) {
-    let prev = 0;
-    for (let j = 1; j <= b.length; j++) {
-      const tmp = dp[j];
-      dp[j] = a[i - 1] === b[j - 1] ? prev + 1 : Math.max(dp[j], dp[j - 1]);
-      prev = tmp;
-    }
-  }
-  return dp[b.length];
-}
+export const NOT_FOUND_TOKEN = "NOT_FOUND";
 
 export interface SourceForVerification {
   content: string;
+  heading?: string | null;
 }
 
 export interface VerifiedCitation {
   n: number; // display number, 1-based, in order of first use
   sourceIndex: number; // 0-based index into the sources given to the model
-  quote: string;
+  quote: string; // verbatim text from the source that supports the sentence(s)
 }
 
 export type VerifiedAnswer =
@@ -110,6 +33,15 @@ export type VerifiedAnswer =
   | { kind: "not_found"; reason: "model_declined" | "unverified" | "invalid_output" };
 
 const MARKER = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
+const MIN_COVERAGE = 0.5;
+
+/** Tidies citation styles small models use: "[Source 2]", "[1, 3]", "【1】", "(source 1)". */
+export function normaliseMarkers(text: string): string {
+  return text
+    .replace(/【\s*(\d+)\s*】/g, "[$1]")
+    .replace(/\[\s*(?:source|src|doc|excerpt)s?\s*#?\s*(\d+(?:\s*,\s*\d+)*)\s*\]/gi, "[$1]")
+    .replace(/\(\s*(?:source|excerpt)s?\s*#?\s*(\d+(?:\s*,\s*\d+)*)\s*\)/gi, "[$1]");
+}
 
 export function splitSentences(text: string): string[] {
   const out: string[] = [];
@@ -126,59 +58,114 @@ export function splitSentences(text: string): string[] {
   return out;
 }
 
-export function verifyAnswer(model: ModelAnswer | null, sources: SourceForVerification[]): VerifiedAnswer {
-  if (!model) return { kind: "not_found", reason: "invalid_output" };
-  if (!model.answerable || !model.answer.trim()) return { kind: "not_found", reason: "model_declined" };
+/** Splits a source passage into small units (lines, bullets, sentences) for span matching. */
+function sourceUnits(content: string): string[] {
+  return content
+    .split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9("'])|\s+(?=[●•▪]\s)/)
+    .map((u) => u.trim())
+    .filter((u) => u.replace(/[^\p{L}\p{N}]/gu, "").length > 2);
+}
 
-  // 1. Which sources have at least one quote that really appears in them?
-  const verifiedQuote = new Map<number, string>(); // 1-based source id → first verified quote
-  for (const c of model.citations) {
-    const src = sources[c.source - 1];
-    if (!src || verifiedQuote.has(c.source)) continue;
-    if (verifyQuote(c.quote, src.content)) verifiedQuote.set(c.source, c.quote.trim());
+/**
+ * Finds the best supporting span for `claim` in `source`.
+ * Returns the verbatim span when the claim is grounded in it, otherwise null.
+ */
+export function groundClaim(claim: string, source: SourceForVerification): string | null {
+  const text = claim.replace(MARKER, " ").replace(/^\s*(?:[-*•●]|\d+[.)])\s+/, "").trim();
+  const words = [...new Set(contentWords(text))];
+  const nums = numbersIn(text);
+  if (words.length === 0) return null;
+  const negated = hasNegation(text);
+
+  const units = sourceUnits(source.content);
+  const headingWords = new Set(contentWords(source.heading ?? ""));
+  // Table rows are matched one row at a time (with the header row for context), so a claim can never borrow
+  // a figure from a neighbouring row. Prose is matched in spans of 1-3 consecutive sentences/lines.
+  const isRow = (u: string) => u.startsWith("|");
+  const header = units.find(isRow) ?? null;
+  const spans: { span: string; context: string }[] = [];
+  for (let i = 0; i < units.length; i++) {
+    if (isRow(units[i])) {
+      spans.push({ span: units[i], context: header && header !== units[i] ? `${header} ${units[i]}` : units[i] });
+      continue;
+    }
+    for (let len = 1; len <= 3 && i + len <= units.length; len++) {
+      const slice = units.slice(i, i + len);
+      if (slice.some(isRow)) break;
+      spans.push({ span: slice.join(" "), context: slice.join(" ") });
+    }
   }
+  let best: { span: string; coverage: number } | null = null;
+  for (const { span, context } of spans) {
+    const spanNums = new Set(numbersIn(context));
+    if (!nums.every((n) => spanNums.has(n))) continue;
+    if (hasNegation(context) !== negated) continue;
+    const spanWords = new Set(contentWords(context));
+    const hits = words.filter((w) => spanWords.has(w) || headingWords.has(w)).length;
+    const coverage = hits / words.length;
+    if (coverage < MIN_COVERAGE) continue;
+    // Highest coverage wins; on a tie, the shorter (tighter) span.
+    if (!best || coverage > best.coverage + 1e-9 || (Math.abs(coverage - best.coverage) < 1e-9 && span.length < best.span.length)) {
+      best = { span, coverage };
+    }
+  }
+  if (!best) return null;
+  return best.span.length > 400 ? `${best.span.slice(0, 400).replace(/\s+\S*$/, "")}…` : best.span;
+}
 
-  // 2. Keep only sentences whose citations are verified; renumber in order of appearance.
+export function verifyAnswer(raw: string | null, sources: SourceForVerification[]): VerifiedAnswer {
+  const text = normaliseMarkers((raw ?? "").trim());
+  if (!text) return { kind: "not_found", reason: "invalid_output" };
+  if (text.toUpperCase().startsWith(NOT_FOUND_TOKEN)) return { kind: "not_found", reason: "model_declined" };
+
   const display = new Map<number, number>();
+  const quotes = new Map<number, string>();
   const kept: string[] = [];
   let dropped = 0;
-  for (const sentence of splitSentences(model.answer)) {
+
+  for (const sentence of splitSentences(text)) {
+    if (sentence.toUpperCase().includes(NOT_FOUND_TOKEN)) continue;
     const cited = [...sentence.matchAll(MARKER)].flatMap((m) => m[1].split(",").map((x) => Number(x.trim())));
     if (cited.length === 0) {
-      // Lead-ins like "Here is what the policy says:" carry no factual claim.
+      // Lead-ins like "You need to submit:" carry no factual claim.
       if (/:\s*$/.test(sentence) && sentence.length < 120) kept.push(sentence);
       else dropped++;
       continue;
     }
-    const good = cited.filter((n) => verifiedQuote.has(n));
-    if (good.length === 0) {
+    const supported = new Map<number, string>();
+    for (const n of new Set(cited)) {
+      const src = sources[n - 1];
+      const span = src ? groundClaim(sentence, src) : null;
+      if (span) supported.set(n, span);
+    }
+    if (supported.size === 0) {
       dropped++;
       continue;
     }
+    for (const [n, span] of supported) if (!quotes.has(n)) quotes.set(n, span);
     const rewritten = sentence.replace(MARKER, (_, list: string) => {
-      const nums = list
-        .split(",")
-        .map((x) => Number(x.trim()))
-        .filter((n) => verifiedQuote.has(n))
+      const nums = [...new Set(list.split(",").map((x) => Number(x.trim())))]
+        .filter((n) => supported.has(n))
         .map((n) => {
           if (!display.has(n)) display.set(n, display.size + 1);
           return display.get(n)!;
         });
-      return nums.length ? `[${[...new Set(nums)].join("][")}]` : "";
+      return nums.length ? nums.map((n) => `[${n}]`).join("") : "";
     });
     kept.push(rewritten.replace(/\s+([.,;])/g, "$1").trim());
   }
 
-  const substantive = kept.filter((s) => /\[\d+\]/.test(s));
-  if (display.size === 0 || substantive.length === 0) return { kind: "not_found", reason: "unverified" };
+  if (!kept.some((s) => /\[\d+\]/.test(s))) return { kind: "not_found", reason: "unverified" };
+  // Drop a trailing lead-in that lost its list.
+  while (kept.length && /:\s*$/.test(kept[kept.length - 1])) kept.pop();
 
   const citations: VerifiedCitation[] = [...display.entries()]
     .sort((a, b) => a[1] - b[1])
-    .map(([source, n]) => ({ n, sourceIndex: source - 1, quote: verifiedQuote.get(source)! }));
-  const text = kept.reduce((acc, sentence, i) => {
+    .map(([source, n]) => ({ n, sourceIndex: source - 1, quote: quotes.get(source)! }));
+  const out = kept.reduce((acc, sentence, i) => {
     if (i === 0) return sentence;
     const newLine = /^([-*•]|\d+[.)])\s/.test(sentence) || /:$/.test(kept[i - 1]);
     return acc + (newLine ? "\n" : " ") + sentence;
   }, "");
-  return { kind: "answer", text, citations, droppedSentences: dropped };
+  return { kind: "answer", text: out, citations, droppedSentences: dropped };
 }

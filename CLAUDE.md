@@ -11,8 +11,9 @@ Monorepo (npm workspaces): `apps/api` (Express + TS, ESM/NodeNext), `apps/web` (
    New user-owned table ⇒ add `user_id`, enable RLS and the `owner_only` policy in a migration, and a test.
 2. **Only current versions are retrievable.** Any retrieval/citation query must join
    `documents.current_version_id = chunks.version_id`.
-3. **Nothing unverified reaches the user.** Answer text only contains sentences whose citations have a quote
-   verified by `verifyQuote` against the chunk text. Don't add a code path that shows raw model output.
+3. **Nothing unverified reaches the user.** Answer text only contains sentences that pass `groundClaim`
+   against the source they cite (numbers, key words, negation), and the displayed quote is document text
+   chosen by code. Don't add a code path that shows raw model output.
 4. **Delete means gone.** Anything derived from a document (chunks, embeddings, quotes, snippets in messages)
    must be removed or redacted when the document or account is deleted. If you add a place that stores
    document-derived text, extend `deleteDocument` and its test.

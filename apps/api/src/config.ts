@@ -24,6 +24,8 @@ export const config = {
   databaseUrl: process.env.DATABASE_URL ?? "postgres://dev:dev@localhost:5432/docchat",
   jwtSecret,
   cookieSecure: process.env.COOKIE_SECURE === "true",
+  /** Prints the raw model reply when an answer is withheld. Contains document text: local debugging only. */
+  debugModelOutput: process.env.LOG_MODEL_OUTPUT === "true",
   ai: {
     provider: aiProvider,
     apiKey: process.env.OPENAI_API_KEY ?? "",

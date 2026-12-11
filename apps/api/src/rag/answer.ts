@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { withUser, type Db } from "../db/pool.js";
 import { buildAnswerMessages, buildRepairMessages, buildRewriteMessages } from "./prompt.js";
 import { isOverviewQuestion, leadingChunks, retrieve, type RetrievedChunk } from "./retrieve.js";
-import { parseModelAnswer, verifyAnswer } from "./verify.js";
+import { verifyAnswer } from "./verify.js";
 
 export const NOT_FOUND_TEXT =
   "I couldn't find a reliable answer to that in your documents. Rather than guess, I'm not answering. The closest passages are below if you'd like to check them yourself.";
@@ -69,19 +69,16 @@ export async function askQuestion(
 
     // 5. Generate, then verify every quote against the source text.
     const messages = buildAnswerMessages(standalone, sources);
-    const raw = await ai().complete(messages, { json: true, maxTokens: 1500 });
-    let model = parseModelAnswer(raw);
-    let verified = verifyAnswer(model, sources);
-    // Smaller models often paraphrase "quotes" or break the JSON. Give them exactly one chance to repair.
-    // The retry goes through the same verifier, so this can't let an unverified claim through.
-    if (verified.kind === "not_found" && (verified.reason === "unverified" || verified.reason === "invalid_output")) {
-      const retryRaw = await ai().complete(buildRepairMessages(messages, raw, verified.reason), { json: true, maxTokens: 1500 });
-      const retryModel = parseModelAnswer(retryRaw);
-      const retried = verifyAnswer(retryModel, sources);
-      if (retried.kind === "answer") {
-        model = retryModel;
-        verified = retried;
-      }
+    const raw = await ai().complete(messages, { maxTokens: 900 });
+    let verified = verifyAnswer(raw, sources);
+    // Smaller models sometimes cite the wrong source or drift from the wording. Give them exactly one chance
+    // to repair. The retry goes through the same check, so this can't let an unsupported claim through.
+    if (verified.kind === "not_found" && verified.reason !== "model_declined") {
+      if (config.debugModelOutput) console.log(`[debug] model output (${verified.reason}):\n${raw.slice(0, 3000)}`);
+      const retryRaw = await ai().complete(buildRepairMessages(messages, raw), { maxTokens: 900 });
+      const retried = verifyAnswer(retryRaw, sources);
+      if (retried.kind === "answer") verified = retried;
+      else if (config.debugModelOutput) console.log(`[debug] retry output (${retried.kind === "not_found" ? retried.reason : ""}):\n${retryRaw.slice(0, 3000)}`);
     }
     if (verified.kind === "not_found") {
       return saveAssistant(userId, conversationId, { kind: "not_found", reason: verified.reason }, sources, standalone);
@@ -94,7 +91,7 @@ export async function askQuestion(
         text: verified.text,
         citations: verified.citations.map((c) => ({ n: c.n, chunk: sources[c.sourceIndex], quote: c.quote })),
         droppedSentences: verified.droppedSentences,
-        gaps: model?.gaps?.trim() || null,
+        gaps: null,
       },
       sources,
       standalone,

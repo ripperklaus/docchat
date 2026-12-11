@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { config } from "../config.js";
 import { normalise } from "./openai.js";
+import { contentWords } from "../rag/text.js";
 import type { AIProvider, ChatMessage } from "./provider.js";
 
 /**
@@ -9,25 +10,6 @@ import type { AIProvider, ChatMessage } from "./provider.js";
  * - Answers: extractive. Picks the source sentence with the most question-word overlap and quotes it verbatim.
  * It is NOT a substitute for a real model; it exists so the whole pipeline can be exercised end to end.
  */
-const STOP = new Set(
-  "a an and are as at be by for from has have how i in is it its of on or that the this to was were what when where which who why will with does do did my me our your their there can could should would about into than then them these those any all".split(
-    " ",
-  ),
-);
-
-export function contentWords(text: string): string[] {
-  return (text.toLowerCase().match(/[a-z0-9][a-z0-9.%$-]*/g) ?? [])
-    .map((w) => w.replace(/[.-]+$/, ""))
-    .filter((w) => w && !STOP.has(w))
-    .map(stem);
-}
-
-function stem(w: string): string {
-  if (w.length > 4 && w.endsWith("ies")) return w.slice(0, -3) + "y";
-  if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) return w.slice(0, -1);
-  return w;
-}
-
 function bucket(token: string, dims: number): [number, number] {
   const h = crypto.createHash("md5").update(token).digest();
   return [h.readUInt32LE(0) % dims, h[4] & 1 ? 1 : -1];
@@ -87,13 +69,7 @@ export class MockProvider implements AIProvider {
       }
     }
     const needed = Math.min(2, Math.max(1, qWords.size));
-    if (!best || best.score < needed) {
-      return JSON.stringify({ answerable: false, answer: "", citations: [] });
-    }
-    return JSON.stringify({
-      answerable: true,
-      answer: `${best.sentence} [${best.id}]`,
-      citations: [{ source: best.id, quote: best.sentence }],
-    });
+    if (!best || best.score < needed) return "NOT_FOUND";
+    return `${best.sentence.replace(/^[-•●*]\s*/, "")} [${best.id}]`;
   }
 }

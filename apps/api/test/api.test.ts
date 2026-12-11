@@ -61,7 +61,7 @@ describe("upload → answer with verified citations", () => {
     expect(message.citations.every((c: { kind: string }) => c.kind === "related")).toBe(true);
   });
 
-  it("gives the model one chance to fix paraphrased quotes, and still verifies the retry", async () => {
+  it("gives the model one chance to fix an unsupported answer, and still verifies the retry", async () => {
     const { agent } = await signup("a@example.com");
     await uploadAndProcess(agent, "policy.md", POLICY_V1);
     const calls: ChatMessage[][] = [];
@@ -69,23 +69,18 @@ describe("upload → answer with verified citations", () => {
       async complete(messages: ChatMessage[]) {
         if (messages[0].content.includes("TASK:REWRITE")) return super.complete(messages);
         calls.push(messages);
-        if (calls.length === 1) {
-          return JSON.stringify({ answerable: true, answer: "Staff get twenty days [1].", citations: [{ source: 1, quote: "staff get twenty days off" }] });
-        }
-        return JSON.stringify({
-          answerable: true,
-          answer: "Employees get 20 days of paid annual leave [1].",
-          citations: [{ source: 1, quote: "Employees receive 20 days of paid annual leave per calendar year." }],
-        });
+        if (calls.length === 1) return "Staff get a month off every summer [1].";
+        return "Employees receive 20 days of paid annual leave per calendar year [1].";
       }
     }
     setProvider(new Paraphraser());
     try {
       const { message } = await ask(agent, "How much annual leave do employees get?");
       expect(calls).toHaveLength(2);
-      expect(calls[1].at(-1)!.content).toMatch(/word-for-word/);
+      expect(calls[1].at(-1)!.content).toMatch(/could be matched/);
       expect(message.status).toBe("ok");
-      expect(message.content).toBe("Employees get 20 days of paid annual leave [1].");
+      expect(message.content).toBe("Employees receive 20 days of paid annual leave per calendar year [1].");
+      expect(message.citations[0].quote).toBe("Employees receive 20 days of paid annual leave per calendar year.");
     } finally {
       setProvider(null);
     }
@@ -99,11 +94,7 @@ describe("upload → answer with verified citations", () => {
       async complete(messages: ChatMessage[]) {
         if (messages[0].content.includes("TASK:REWRITE")) return super.complete(messages);
         seen = messages;
-        return JSON.stringify({
-          answerable: true,
-          answer: "It is Acme's subscription pricing policy [1].",
-          citations: [{ source: 1, quote: "This policy sets the subscription prices for all Acme plans." }],
-        });
+        return "This document sets the subscription prices for all Acme plans [1].";
       }
     }
     setProvider(new Summariser());
@@ -125,7 +116,7 @@ describe("upload → answer with verified citations", () => {
     class AlwaysWrong extends MockProvider {
       async complete(messages: ChatMessage[]) {
         if (messages[0].content.includes("TASK:REWRITE")) return super.complete(messages);
-        return JSON.stringify({ answerable: true, answer: "It is 30 days [1].", citations: [{ source: 1, quote: "30 days of leave" }] });
+        return "Employees receive 30 days of paid annual leave [1].";
       }
     }
     setProvider(new AlwaysWrong());

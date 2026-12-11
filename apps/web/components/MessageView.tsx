@@ -66,7 +66,7 @@ export function SourceList({ citations, onCite }: { citations: Citation[]; onCit
 
 const REASONS: Record<string, string> = {
   model_declined: "the model found no answer in the passages it was given.",
-  unverified: "an answer was drafted, but its quotes couldn't be matched word-for-word to your documents, so it was withheld.",
+  unverified: "an answer was drafted, but its sentences couldn't be matched to the passages they cited, so it was withheld.",
   invalid_output: "the model's reply wasn't in the expected format.",
   no_relevant_passages: "nothing in your documents looked related to the question.",
   source_changed: "the document changed while the answer was being written.",
@@ -121,7 +121,7 @@ export default function MessageView({ message, onCite }: { message: Message; onC
       {!!message.meta.droppedSentences && (
         <p className="mt-2 text-xs text-slate-500">
           {message.meta.droppedSentences} statement{message.meta.droppedSentences > 1 ? "s were" : " was"} removed because it couldn&apos;t
-          be matched word-for-word to your documents.
+          be matched to the document it cited.
         </p>
       )}
       {cited.length > 0 && <SourceList citations={cited} onCite={onCite} />}

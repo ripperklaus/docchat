@@ -19,8 +19,8 @@ The main prompts I worked from:
 
 1. *"Here's the brief and the six user quotes. Every quote has to map to a concrete mechanism. TypeScript,
    Next.js + Tailwind, Express, no RAG framework."*
-2. *"Every answer must be backed by verbatim quotes that code checks against the chunk text. Drop sentences
-   that fail, and return 'not found' if nothing survives."*
+2. *"Every sentence must cite a source, and code must check it against that source before the user sees it.
+   Drop sentences that fail, and return 'not found' if nothing survives."*
 3. *"Tests must prove: user B can't see A's data even with a query that has no WHERE clause; a v2 upload makes v1
    unanswerable; deleting a document leaves no chunks and redacts answers that quoted it."*
 
@@ -38,6 +38,18 @@ That's exactly the kind of corruption that produces confident, wrong citations. 
 the columns only if a single cell physically crosses the gutter.
 
 ### Other slips worth noting
+
+- **A "tolerant" quote matcher that accepted a changed fact (caught by a test).** To cope with small models
+  that shorten quotes, the AI loosened quote matching to "85% of words in order". I wrote a test with a lease
+  clause: the quote said "thirty days" where the document says "sixty days", and the loose matcher **accepted
+  it**, because one changed word out of fourteen is still 93%. For this product, that's the worst possible
+  bug. The rule now is that a claim may drop words but never change them, and numbers and negations must match exactly.
+- **A design that was right on paper and wrong in use (caught by using the app).** The first version made the
+  model return JSON with verbatim quotes. With `qwen2.5:3b`, simple questions ("what do I need to submit?")
+  came back "no reliable answer", even though retrieval had found exactly the right passage. My earlier Apple
+  docs assistant used the same model with plain `[n]` citations and worked fine. So I switched to plain-text
+  answers and moved the strictness into code: each sentence is checked against the passage it cites, and the
+  quote shown to the user is picked from the document by code.
 
 - **Table answers quoting the header row (caught by a test).** My integration test
   `expect(answer).toContain("$79")` failed. The answer was the table's header row, because it shared the most
