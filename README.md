@@ -24,6 +24,23 @@ No key handy? Set `AI_PROVIDER=mock` in `.env`. The whole app then runs offline 
 extractive stand-in for the model (keyword embeddings, answers that quote one sentence). It's what the
 test suite uses, and it's useful for clicking through the flows. Answer quality needs the real model.
 
+**Free, fully local models (Ollama):** no API key, and documents never leave your machine.
+
+```bash
+ollama pull qwen2.5:7b && ollama pull nomic-embed-text
+```
+
+Then set these in `.env` (use a fresh database, `docker compose down -v`, when you change embedding models):
+
+```
+AI_PROVIDER=openai
+OPENAI_API_KEY=ollama
+OPENAI_BASE_URL=http://host.docker.internal:11434/v1
+CHAT_MODEL=qwen2.5:7b
+EMBEDDING_MODEL=nomic-embed-text
+EMBEDDING_DIMS=768
+```
+
 **Local development (Node 20+, Postgres 16 with the `vector` extension):**
 
 ```bash
