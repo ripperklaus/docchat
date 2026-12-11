@@ -2,7 +2,7 @@ import { ai } from "../ai/index.js";
 import { config } from "../config.js";
 import { withUser, type Db } from "../db/pool.js";
 import { buildAnswerMessages, buildRepairMessages, buildRewriteMessages } from "./prompt.js";
-import { retrieve, type RetrievedChunk } from "./retrieve.js";
+import { isOverviewQuestion, leadingChunks, retrieve, type RetrievedChunk } from "./retrieve.js";
 import { parseModelAnswer, verifyAnswer } from "./verify.js";
 
 export const NOT_FOUND_TEXT =
@@ -48,12 +48,22 @@ export async function askQuestion(
     // 3. Hybrid retrieval over current versions only.
     const [embedding] = await ai().embed([standalone]);
     const candidates = await withUser(userId, (db) => retrieve(db, userId, standalone, embedding, documentIds));
-    const sources = candidates.slice(0, config.rag.contextChunks);
+    let sources = candidates.slice(0, config.rag.contextChunks);
+
+    // "What is this document about?" → read the beginning of the document(s) in order instead.
+    const overview = isOverviewQuestion(standalone) || isOverviewQuestion(question);
+    if (overview) {
+      const docIds = documentIds?.length
+        ? documentIds.slice(0, 3)
+        : [...new Set(candidates.map((c) => c.documentId))].slice(0, 1);
+      const lead = await withUser(userId, (db) => leadingChunks(db, userId, docIds, config.rag.contextChunks));
+      if (lead.length) sources = lead;
+    }
 
     // 4. Cheap gate: nothing remotely relevant → don't ask the model at all.
     const bestSim = Math.max(...sources.map((s) => s.similarity ?? 0), 0);
     const anyKeyword = sources.some((s) => s.keywordRank !== null);
-    if (sources.length === 0 || (bestSim < config.rag.minSimilarity && !anyKeyword)) {
+    if (sources.length === 0 || (!overview && bestSim < config.rag.minSimilarity && !anyKeyword)) {
       return saveAssistant(userId, conversationId, { kind: "not_found", reason: "no_relevant_passages" }, sources, standalone);
     }
 

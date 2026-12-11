@@ -19,6 +19,8 @@ Rules:
 6. Tables appear as rows like "| a | b |", first row = column headers. Read values by matching the headers.
 7. If the question is only partly answerable, answer the supported part and describe what is missing in "gaps".
 8. Be concise and precise: exact figures, dates, names and conditions as written.
+9. Questions asking what a document is about, for its context, or for a summary ARE answerable from the
+   sources: describe what the sources say in a few sentences, each with its citation and quote.
 
 Respond with ONE JSON object and nothing else:
 {"answerable": boolean, "answer": string, "citations": [{"source": number, "quote": string}], "gaps": string}`;

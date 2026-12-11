@@ -117,6 +117,8 @@ flowchart LR
 ### Answering
 
 1. **Follow-ups** ("and for the second plan?") are rewritten into a standalone question using recent turns.
+   **Overview questions** ("what is this document about?", "give me the context", "summarise it") skip similarity
+   search, which has nothing specific to match, and read the document's opening chunks in order instead.
 2. **Hybrid retrieval** over the user's **current versions only** (a join on `current_version_id`):
    - dense: exact cosine KNN in pgvector;
    - sparse: Postgres full-text with an OR-query, which catches exact figures, IDs and clause numbers that
@@ -194,9 +196,9 @@ the surrounding passage with the quote highlighted.
   Scanned pages are detected and reported instead of silently ignored.
 - **In-app PDF viewer with highlight on the page.** Citations show the exact page and the highlighted passage,
   which covers the "where did this come from" need for v1.
-- **Whole-document tasks** ("summarise this contract", "list every clause that mentions X"). Top-k retrieval
-  can't do these faithfully. The app answers what it can find and otherwise says it couldn't, rather than
-  pretending. This would need a map-reduce mode.
+- **Exhaustive whole-document tasks** ("list every clause that mentions X", "summarise all 300 pages").
+  Overview questions ("what is this document about?", "summarise it") are handled by reading the start of the
+  document in order, cited and verified like any answer. Exhaustive coverage would need a map-reduce mode.
 - **Version history and restore.** Deliberately left out (see purge decision above).
 - **Sharing and teams.** "Nobody else should ever see them" made single-owner the right default. RLS policies
   would extend naturally to shared workspaces.
@@ -232,7 +234,7 @@ the surrounding passage with the quote highlighted.
 
 ## Testing
 
-`npm test` runs 26 tests (Vitest + Supertest against a real Postgres with pgvector, mock AI provider):
+`npm test` runs 27 tests (Vitest + Supertest against a real Postgres with pgvector, mock AI provider):
 
 - **PDF parsing**: a generated 4-page PDF. The table comes back as rows of cells on the right page, headings
   are detected, running header/footer removed. An image-only PDF is rejected with a clear message.

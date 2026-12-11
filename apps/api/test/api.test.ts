@@ -91,6 +91,34 @@ describe("upload → answer with verified citations", () => {
     }
   });
 
+  it("answers 'what is this document about?' from the start of the document, in order", async () => {
+    const { agent } = await signup("a@example.com");
+    await uploadAndProcess(agent, "Acme pricing.pdf", await makeTablePdf());
+    let seen: ChatMessage[] = [];
+    class Summariser extends MockProvider {
+      async complete(messages: ChatMessage[]) {
+        if (messages[0].content.includes("TASK:REWRITE")) return super.complete(messages);
+        seen = messages;
+        return JSON.stringify({
+          answerable: true,
+          answer: "It is Acme's subscription pricing policy [1].",
+          citations: [{ source: 1, quote: "This policy sets the subscription prices for all Acme plans." }],
+        });
+      }
+    }
+    setProvider(new Summariser());
+    try {
+      const { message } = await ask(agent, "give me context of this doc");
+      const prompt = seen.at(-1)!.content;
+      expect(prompt.indexOf("This policy sets the subscription prices")).toBeGreaterThan(-1);
+      expect(prompt.indexOf("This policy sets")).toBeLessThan(prompt.indexOf("| Plan | Monthly price"));
+      expect(message.status).toBe("ok");
+      expect(message.citations[0]).toMatchObject({ pageStart: 1 });
+    } finally {
+      setProvider(null);
+    }
+  });
+
   it("refuses if the retry still can't be verified", async () => {
     const { agent } = await signup("a@example.com");
     await uploadAndProcess(agent, "policy.md", POLICY_V1);

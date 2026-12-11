@@ -64,7 +64,23 @@ export async function retrieve(
   );
 
   const byId = new Map<string, RetrievedChunk>();
-  const toChunk = (r: Record<string, unknown>): RetrievedChunk => ({
+  dense.rows.forEach((r, i) => {
+    const c = byId.get(r.id) ?? toChunk(r);
+    c.similarity = Number(r.similarity);
+    c.score += 1 / (60 + i + 1);
+    byId.set(c.id, c);
+  });
+  sparse.rows.forEach((r, i) => {
+    const c = byId.get(r.id) ?? toChunk(r);
+    c.keywordRank = Number(r.rank);
+    c.score += 1 / (60 + i + 1);
+    byId.set(c.id, c);
+  });
+  return [...byId.values()].sort((a, b) => b.score - a.score);
+}
+
+function toChunk(r: Record<string, unknown>): RetrievedChunk {
+  return {
     id: r.id as string,
     documentId: r.document_id as string,
     versionId: r.version_id as string,
@@ -79,18 +95,35 @@ export async function retrieve(
     similarity: null,
     keywordRank: null,
     score: 0,
-  });
-  dense.rows.forEach((r, i) => {
-    const c = byId.get(r.id) ?? toChunk(r);
-    c.similarity = Number(r.similarity);
-    c.score += 1 / (60 + i + 1);
-    byId.set(c.id, c);
-  });
-  sparse.rows.forEach((r, i) => {
-    const c = byId.get(r.id) ?? toChunk(r);
-    c.keywordRank = Number(r.rank);
-    c.score += 1 / (60 + i + 1);
-    byId.set(c.id, c);
-  });
-  return [...byId.values()].sort((a, b) => b.score - a.score);
+  };
+}
+
+/** Questions about a whole document ("what is this about?", "summarise it") rather than a specific fact. */
+export function isOverviewQuestion(q: string): boolean {
+  return /\b(summar(y|ise|ize)|overview|gist|tl;?dr|key (points|takeaways)|main points|context of|what('s| is) (this|the|that) (doc|document|file|pdf|report|paper)|what (is|are) (this|these|the) (doc|document|file|pdf)s? about|about this (doc|document|file|pdf)|describe (this|the) (doc|document|file|pdf))/i.test(
+    q,
+  );
+}
+
+/**
+ * For overview questions, similarity search has nothing specific to match, so we read the start of the
+ * document(s) in order instead: title, introduction and first sections are where a document says what it is.
+ */
+export async function leadingChunks(db: Db, userId: string, documentIds: string[], limit: number): Promise<RetrievedChunk[]> {
+  if (documentIds.length === 0) return [];
+  const perDoc = Math.max(1, Math.floor(limit / documentIds.length));
+  const { rows } = await db.query(
+    `SELECT * FROM (
+       SELECT c.id, c.document_id, c.version_id, v.version_no, d.title, c.heading, c.content,
+              c.page_start, c.page_end, c.page_offsets, c.is_table, c.ordinal,
+              row_number() OVER (PARTITION BY c.document_id ORDER BY c.ordinal) AS rn
+         FROM chunks c
+         JOIN documents d ON d.id = c.document_id AND d.current_version_id = c.version_id
+         JOIN document_versions v ON v.id = c.version_id
+        WHERE c.user_id = $1 AND d.id = ANY($2::uuid[])
+     ) t WHERE rn <= $3
+     ORDER BY array_position($2::uuid[], document_id), ordinal`,
+    [userId, documentIds, perDoc],
+  );
+  return rows.map(toChunk);
 }
