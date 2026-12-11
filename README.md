@@ -7,6 +7,8 @@ when the documents don't say, the app says so instead of guessing.
 Built from scratch for the ViralLens take-home: TypeScript throughout, Next.js + Tailwind frontend,
 Express backend, Postgres + pgvector, OpenAI-compatible models. No RAG framework or "chat with docs" template.
 
+**Author:** Udit
+
 ---
 
 ## Run it
