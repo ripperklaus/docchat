@@ -247,5 +247,5 @@ examples/      sample documents
 
 ## AI setup
 
-See [`CLAUDE.md`](CLAUDE.md) (the project rules the coding agent worked under) and [`AI_NOTES.md`](AI_NOTES.md)
-(how AI was used, and where it was wrong and how that was caught).
+See [`CLAUDE.md`](CLAUDE.md) (the project rules I gave the coding agent) and [`DEV_NOTES.md`](DEV_NOTES.md)
+(my setup, prompts, and where the AI was wrong and how I caught it).
