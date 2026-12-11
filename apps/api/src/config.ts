@@ -38,7 +38,8 @@ export const config = {
   },
   rag: {
     candidatesPerRetriever: 30,
-    contextChunks: 8,
+    // How many retrieved passages go to the model. Small local models do better with fewer (e.g. 5).
+    contextChunks: int("CONTEXT_CHUNKS", 8),
     // Below this cosine similarity AND with no keyword hit, we don't even ask the model.
     minSimilarity: Number(process.env.MIN_SIMILARITY ?? (aiProvider === "mock" ? 0.05 : 0.2)),
   },

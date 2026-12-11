@@ -39,7 +39,11 @@ OPENAI_BASE_URL=http://host.docker.internal:11434/v1
 CHAT_MODEL=qwen2.5:7b
 EMBEDDING_MODEL=nomic-embed-text
 EMBEDDING_DIMS=768
+CONTEXT_CHUNKS=5
 ```
+
+On an 8 GB Mac use `qwen2.5:3b` and start Ollama with `OLLAMA_CONTEXT_LENGTH=8192 ollama serve`
+(the default 4k context can silently cut off the prompt).
 
 **Local development (Node 20+, Postgres 16 with the `vector` extension):**
 
@@ -131,7 +135,9 @@ flowchart LR
    - a sentence with no citation is deleted, unless it's a short lead-in ending in ":";
    - if nothing survives, or the model says it can't answer, the user gets **"No reliable answer found"**
      plus the 3 closest passages, clearly labeled as possibly not answering the question;
-   - citations are renumbered in reading order.
+   - citations are renumbered in reading order;
+   - if *every* quote failed (typical of small local models that paraphrase), the model gets exactly one retry
+     with feedback, and that retry goes through the same verifier.
 5. **Saving.** Citations are inserted with `INSERT … SELECT FROM chunks JOIN current version`. If the
    document was deleted or replaced while the answer was being generated, the citation can't be inserted and
    the answer is withdrawn ("the document changed while I was answering").
@@ -226,7 +232,7 @@ the surrounding passage with the quote highlighted.
 
 ## Testing
 
-`npm test` runs 24 tests (Vitest + Supertest against a real Postgres with pgvector, mock AI provider):
+`npm test` runs 26 tests (Vitest + Supertest against a real Postgres with pgvector, mock AI provider):
 
 - **PDF parsing**: a generated 4-page PDF. The table comes back as rows of cells on the right page, headings
   are detected, running header/footer removed. An image-only PDF is rejected with a clear message.

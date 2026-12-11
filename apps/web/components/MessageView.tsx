@@ -64,6 +64,14 @@ export function SourceList({ citations, onCite }: { citations: Citation[]; onCit
   );
 }
 
+const REASONS: Record<string, string> = {
+  model_declined: "the model found no answer in the passages it was given.",
+  unverified: "an answer was drafted, but its quotes couldn't be matched word-for-word to your documents, so it was withheld.",
+  invalid_output: "the model's reply wasn't in the expected format.",
+  no_relevant_passages: "nothing in your documents looked related to the question.",
+  source_changed: "the document changed while the answer was being written.",
+};
+
 export default function MessageView({ message, onCite }: { message: Message; onCite: (c: Citation) => void }) {
   if (message.role === "user") {
     return (
@@ -89,6 +97,9 @@ export default function MessageView({ message, onCite }: { message: Message; onC
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <p className="font-medium">No reliable answer found</p>
         <p className="mt-1 text-amber-800">{message.content}</p>
+        {message.meta.reason && REASONS[message.meta.reason] && (
+          <p className="mt-1 text-xs text-amber-700">Why: {REASONS[message.meta.reason]}</p>
+        )}
         {related.length > 0 && (
           <>
             <p className="mt-3 text-xs font-medium uppercase tracking-wide text-amber-700">Closest passages (may not answer the question)</p>
