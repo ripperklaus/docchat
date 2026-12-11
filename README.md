@@ -209,7 +209,7 @@ the surrounding passage with the quote highlighted.
 
 ## Testing
 
-`npm test` runs 23 tests (Vitest + Supertest against a real Postgres with pgvector, mock AI provider):
+`npm test` runs 24 tests (Vitest + Supertest against a real Postgres with pgvector, mock AI provider):
 
 - **PDF parsing**: a generated 4-page PDF. The table comes back as rows of cells on the right page, headings
   are detected, running header/footer removed. An image-only PDF is rejected with a clear message.

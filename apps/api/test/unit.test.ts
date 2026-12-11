@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { chunkBlocks } from "../src/ingest/chunker.js";
 import { parseDocument } from "../src/ingest/parsers/index.js";
+import { buildLines, linesToBlocks } from "../src/ingest/parsers/pdf.js";
 import { parseCsv, parseText } from "../src/ingest/parsers/text.js";
 import { findSuspiciousInstructions, stripInvisible } from "../src/ingest/safety.js";
 import { parseModelAnswer, verifyAnswer, verifyQuote } from "../src/rag/verify.js";
@@ -21,6 +22,19 @@ describe("PDF parsing", () => {
     expect(allText).not.toContain("ACME CONFIDENTIAL");
     expect(allText).not.toMatch(/Page \d of 4/);
     expect(parsed.blocks.find((b) => b.kind === "heading" && b.text === "Acme Pricing Policy")).toBeDefined();
+  });
+
+  it("reads bullet and numbered lists as text, not as a two-column table", () => {
+    const item = (str: string, x: number, y: number) => ({ str, x, y, w: str.length * 5, size: 10 });
+    const lines = buildLines([
+      item("•", 50, 700), item("LangFuse open-source LLMOps", 70, 700),
+      item("•", 50, 685), item("Ragas evaluation framework", 70, 685),
+      item("2.", 50, 670), item("Deploy the service", 70, 670),
+    ]);
+    const blocks = linesToBlocks(lines, 1, 10);
+    expect(blocks.some((b) => b.kind === "table")).toBe(false);
+    expect(JSON.stringify(blocks)).toContain("• LangFuse open-source LLMOps");
+    expect(JSON.stringify(blocks)).toContain("2. Deploy the service");
   });
 
   it("rejects PDFs with no text layer with a clear message", async () => {

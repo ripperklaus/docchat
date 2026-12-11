@@ -114,8 +114,26 @@ export function buildLines(items: Item[]): Line[] {
         cell.xEnd = Math.max(cell.xEnd, it.x + it.w);
       }
     }
-    return { y: row[0].y, size, cells: cells.filter((c) => c.text) };
+    return { y: row[0].y, size, cells: mergeListMarkers(cells.filter((c) => c.text)) };
   });
+}
+
+// "•", "–", "1.", "a)", "(iv)": list markers that PDFs often place with a wide gap before the item text.
+const LIST_MARKER = /^(?:[•◦▪▫●○■□‣⁃∙·*–—-]|\(?(?:\d{1,3}|[a-zA-Z]|[ivxlcdm]{1,6})[.)])$/;
+
+/** A list marker followed by its text is one cell ("• LangFuse docs"), not a two-column table row. */
+export function mergeListMarkers(cells: Cell[]): Cell[] {
+  const out: Cell[] = [];
+  for (const c of cells) {
+    const prev = out.at(-1);
+    if (prev && LIST_MARKER.test(prev.text)) {
+      prev.text = `${prev.text} ${c.text}`;
+      prev.xEnd = c.xEnd;
+    } else {
+      out.push({ ...c });
+    }
+  }
+  return out;
 }
 
 /** Two-column page layouts would otherwise look like a 2-column table spanning the page. */
