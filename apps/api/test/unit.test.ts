@@ -4,6 +4,7 @@ import { parseDocument } from "../src/ingest/parsers/index.js";
 import { parseCsv, parseText } from "../src/ingest/parsers/text.js";
 import { findSuspiciousInstructions, stripInvisible } from "../src/ingest/safety.js";
 import { parseModelAnswer, verifyAnswer, verifyQuote } from "../src/rag/verify.js";
+import { Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow } from "docx";
 import { makeScannedLikePdf, makeTablePdf } from "./fixtures.js";
 
 describe("PDF parsing", () => {
@@ -24,6 +25,29 @@ describe("PDF parsing", () => {
 
   it("rejects PDFs with no text layer with a clear message", async () => {
     await expect(parseDocument("pdf", await makeScannedLikePdf())).rejects.toThrow(/scanned/i);
+  });
+});
+
+describe("DOCX parsing", () => {
+  it("keeps headings, paragraphs and tables", async () => {
+    const cell = (t: string) => new TableCell({ children: [new Paragraph(t)] });
+    const doc = new Document({
+      sections: [
+        {
+          children: [
+            new Paragraph({ text: "Service levels", heading: HeadingLevel.HEADING_1 }),
+            new Paragraph("Uptime is measured monthly."),
+            new Table({ rows: [new TableRow({ children: [cell("Tier"), cell("Uptime")] }), new TableRow({ children: [cell("Gold"), cell("99.95%")] })] }),
+          ],
+        },
+      ],
+    });
+    const parsed = await parseDocument("docx", await Packer.toBuffer(doc));
+    expect(parsed.blocks).toEqual([
+      { kind: "heading", page: null, text: "Service levels" },
+      { kind: "text", page: null, text: "Uptime is measured monthly." },
+      { kind: "table", page: null, rows: [["Tier", "Uptime"], ["Gold", "99.95%"]] },
+    ]);
   });
 });
 
