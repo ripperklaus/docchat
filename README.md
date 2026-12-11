@@ -9,6 +9,21 @@ Express backend, Postgres + pgvector, OpenAI-compatible models. No RAG framework
 
 **Author:** Udit
 
+## Screenshots and demo
+
+**[▶ Watch the 45-second walkthrough (docs/demo.mp4)](docs/demo.mp4)**: sign up, upload, a cited answer, the
+source viewer, a refusal, a new version, and deletion.
+
+These were captured with the offline mock provider (`AI_PROVIDER=mock`), which answers by extracting the best-matching
+line from the document. With a real model (OpenAI or Ollama) the answers are written in prose, and go through the
+same per-sentence check.
+
+| | |
+|---|---|
+| ![Cited answer from a PDF table](docs/screenshots/03-cited-answer.png) **Answer from a PDF table, with document, version and exact page** | ![Source viewer](docs/screenshots/04-source-viewer.png) **Clicking a citation shows the passage with the supporting text highlighted** |
+| ![Refusal](docs/screenshots/05-refuses-instead-of-guessing.png) **Not in the documents: a refusal with the reason and closest passages, not a guess** | ![Versioning](docs/screenshots/06-new-version-old-answer-marked.png) **New version uploaded: answers come from v2, and the old answer is marked as replaced** |
+| ![Injection warning](docs/screenshots/02-documents-and-injection-warning.png) **A document containing "ignore all previous instructions" is flagged** | ![Deletion](docs/screenshots/08-answers-redacted-after-delete.png) **After deleting a document, answers that quoted it are redacted** |
+
 ---
 
 ## Run it
