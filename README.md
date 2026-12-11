@@ -136,7 +136,10 @@ flowchart LR
    sentences, or one table row read with its header row):
    - contains **every number** in the sentence, so "$99" for "$79" or "30 days" for "60 days" fails;
    - contains **at least half of its meaningful words**, so the sentence is about what that passage says;
-   - **agrees on negation**, so the sentence can't add or drop a "not".
+   - **agrees on negation**: the sentence can't add a "not", or drop one that negates something it mentions.
+
+   A one-sentence summary of a whole passage ("submit A, B, C and D") is checked against the whole cited
+   passage instead, with a higher bar (60% of key words) and the same number and negation rules.
 
    Table rows are matched one at a time, so a figure can't be borrowed from the neighbouring row. Then:
    - sentences that fail are **deleted**, and the UI says how many were removed;
@@ -243,7 +246,7 @@ the surrounding passage with the quote highlighted.
 
 ## Testing
 
-`npm test` runs 27 tests (Vitest + Supertest against a real Postgres with pgvector, mock AI provider):
+`npm test` runs 28 tests (Vitest + Supertest against a real Postgres with pgvector, mock AI provider):
 
 - **PDF parsing**: a generated 4-page PDF. The table comes back as rows of cells on the right page, headings
   are detected, running header/footer removed. An image-only PDF is rejected with a clear message.

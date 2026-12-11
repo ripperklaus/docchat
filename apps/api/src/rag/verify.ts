@@ -1,4 +1,4 @@
-import { contentWords, hasNegation, numbersIn } from "./text.js";
+import { contentWords, hasNegation, negatedTerms, numbersIn } from "./text.js";
 
 /**
  * "A wrong answer is worse than no answer."
@@ -11,7 +11,9 @@ import { contentWords, hasNegation, numbersIn } from "./text.js";
  * A sentence is kept only if, within one short span (1-3 consecutive sentences/lines) of its cited source:
  *   1. every number in the sentence appears (no "$99" for "$79", no "30 days" for "60 days");
  *   2. at least half of its meaningful words appear (it's about what that passage says);
- *   3. negation agrees (the sentence can't add or drop a "not").
+ *   3. negation agrees: the sentence can't add a "not", or drop one that negates something it talks about.
+ * Answers that summarise a whole passage in one sentence ("you must submit A, B, C and D") are checked against
+ * the whole cited passage instead, with a higher bar (60% of key words) and the same number and negation rules.
  * Sentences that fail are removed and counted. If none survive, the answer is withheld.
  */
 
@@ -34,6 +36,7 @@ export type VerifiedAnswer =
 
 const MARKER = /\[(\d+(?:\s*,\s*\d+)*)\]/g;
 const MIN_COVERAGE = 0.5;
+const WHOLE_PASSAGE_COVERAGE = 0.6;
 
 /** Tidies citation styles small models use: "[Source 2]", "[1, 3]", "【1】", "(source 1)". */
 export function normaliseMarkers(text: string): string {
@@ -76,6 +79,7 @@ export function groundClaim(claim: string, source: SourceForVerification): strin
   const nums = numbersIn(text);
   if (words.length === 0) return null;
   const negated = hasNegation(text);
+  const claimNegated = negatedTerms(text);
 
   const units = sourceUnits(source.content);
   const headingWords = new Set(contentWords(source.heading ?? ""));
@@ -95,22 +99,45 @@ export function groundClaim(claim: string, source: SourceForVerification): strin
       spans.push({ span: slice.join(" "), context: slice.join(" ") });
     }
   }
-  let best: { span: string; coverage: number } | null = null;
-  for (const { span, context } of spans) {
+  const negationOk = (context: string) => {
+    // Can't add a "not": whatever the claim negates must be negated in the source too.
+    if (negated) {
+      const sourceNegated = new Set(negatedTerms(context));
+      return claimNegated.some((t) => sourceNegated.has(t));
+    }
+    const claimWords = new Set(words);
+    return !negatedTerms(context).some((t) => claimWords.has(t)); // can't drop a "not" about what it claims
+  };
+  type Best = { span: string; coverage: number };
+  let best = null as Best | null;
+  const consider = (span: string, context: string, minCoverage: number) => {
     const spanNums = new Set(numbersIn(context));
-    if (!nums.every((n) => spanNums.has(n))) continue;
-    if (hasNegation(context) !== negated) continue;
+    if (!nums.every((n) => spanNums.has(n))) return;
+    if (!negationOk(context)) return;
     const spanWords = new Set(contentWords(context));
     const hits = words.filter((w) => spanWords.has(w) || headingWords.has(w)).length;
     const coverage = hits / words.length;
-    if (coverage < MIN_COVERAGE) continue;
+    if (coverage < minCoverage) return;
     // Highest coverage wins; on a tie, the shorter (tighter) span.
     if (!best || coverage > best.coverage + 1e-9 || (Math.abs(coverage - best.coverage) < 1e-9 && span.length < best.span.length)) {
       best = { span, coverage };
     }
+  };
+  for (const { span, context } of spans) consider(span, context, MIN_COVERAGE);
+  // Summary sentences spread over a whole passage (never for tables: that would mix rows).
+  if (!best && !units.some(isRow) && units.length > 3) {
+    const whole = units.join(" ");
+    // Show the unit that shares the most words with the claim as the quote.
+    const score = (u: string) => {
+      const uw = new Set(contentWords(u));
+      return words.filter((w) => uw.has(w)).length;
+    };
+    const quoteUnit = units.reduce((a, b) => (score(b) > score(a) ? b : a));
+    consider(quoteUnit, whole, WHOLE_PASSAGE_COVERAGE);
   }
-  if (!best) return null;
-  return best.span.length > 400 ? `${best.span.slice(0, 400).replace(/\s+\S*$/, "")}…` : best.span;
+  const found = best as Best | null;
+  if (!found) return null;
+  return found.span.length > 400 ? `${found.span.slice(0, 400).replace(/\s+\S*$/, "")}…` : found.span;
 }
 
 export function verifyAnswer(raw: string | null, sources: SourceForVerification[]): VerifiedAnswer {

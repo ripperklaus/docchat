@@ -144,6 +144,16 @@ describe("answer verification (every sentence checked against the source it cite
     expect(groundClaim("The Growth plan costs $79 [1].", { content: "unrelated text about holidays" })).toBeNull();
   });
 
+  it("accepts a one-sentence summary of a whole passage, but not a negation the passage doesn't make", () => {
+    const sub = "● Your repo, with its commit history. ● A way for us to run it: a deployed URL, or one command that starts everything. ● README: how to run it, how it works, what you chose not to build and why. ● Your AI setup: the CLAUDE.md or main prompts. ● A demo video.";
+    const src = { content: sub, heading: "What to submit" };
+    expect(groundClaim("You need to submit your repo with its commit history, a way to run it, a README, your AI setup and a demo video [1].", src)).not.toBeNull();
+    expect(groundClaim("Submit a README explaining how to run it and how it works [1].", src)).not.toBeNull();
+    expect(groundClaim("You do not need to submit a demo video [1].", src)).toBeNull();
+    expect(groundClaim("You must explain what you chose not to build [1].", src)).not.toBeNull();
+    expect(groundClaim("You must explain what you chose to build [1].", src)).toBeNull();
+  });
+
   it("understands the citation styles small models produce", () => {
     const out = verifyAnswer("The Growth plan costs $79 a month [Source 1].", [{ content: pricing }]);
     expect(out).toMatchObject({ kind: "answer", text: "The Growth plan costs $79 a month [1]." });

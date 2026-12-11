@@ -35,3 +35,23 @@ export function numbersIn(text: string): string[] {
 export function hasNegation(text: string): boolean {
   return (text.toLowerCase().replace(/[‘’]/g, "'").match(/[a-z']+/g) ?? []).some((w) => NEGATIONS.has(w) || w.endsWith("n't"));
 }
+
+/** Words that are negated in the text: "shall not refund the deposit" → ["refund"]. Stemmed. */
+export function negatedTerms(text: string): string[] {
+  const raw = text.toLowerCase().replace(/[\u2018\u2019]/g, "'").match(/[a-z0-9'][a-z0-9'.%$-]*/g) ?? [];
+  const out: string[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    const w = raw[i];
+    if (!(NEGATIONS.has(w) || w.endsWith("n't"))) continue;
+    // The next two content words after the negation are what it negates.
+    let taken = 0;
+    for (let j = i + 1; j < raw.length && taken < 2; j++) {
+      const cw = contentWords(raw[j]);
+      if (cw.length) {
+        out.push(cw[0]);
+        taken++;
+      }
+    }
+  }
+  return out;
+}
