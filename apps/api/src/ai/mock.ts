@@ -47,7 +47,7 @@ export class MockProvider implements AIProvider {
     const question = user.match(/<question>([\s\S]*?)<\/question>/)?.[1]?.trim() ?? "";
     const qWords = new Set(contentWords(question));
     const sources = [...user.matchAll(/<source id="(\d+)"[^>]*>\n?([\s\S]*?)\n?<\/source>/g)];
-    let best: { id: number; sentence: string; score: number } | null = null;
+    let best: { id: number; sentence: string; score: number; header?: string } | null = null;
     const overlap = (text: string) => {
       const words = new Set(contentWords(text));
       let n = 0;
@@ -65,11 +65,18 @@ export class MockProvider implements AIProvider {
         const isDataRow = sentence.startsWith("|") && header && sentence !== header;
         const own = overlap(sentence);
         const score = isDataRow && own > 0 ? own * 2 + overlap(header) : own;
-        if (!best || score > best.score) best = { id: Number(id), sentence, score };
+        if (!best || score > best.score) best = { id: Number(id), sentence, score, header: isDataRow ? header : undefined };
       }
     }
     const needed = Math.min(2, Math.max(1, qWords.size));
     if (!best || best.score < needed) return "NOT_FOUND";
+    if (best.header) {
+      // "| Growth | $79 |" under "| Plan | Monthly price |" → "Plan: Growth; Monthly price: $79."
+      const cells = (row: string) => row.split("|").map((c) => c.trim()).filter(Boolean);
+      const h = cells(best.header);
+      const r = cells(best.sentence);
+      return `${r.map((v, i) => (h[i] ? `${h[i]}: ${v}` : v)).join("; ")} [${best.id}].`;
+    }
     return `${best.sentence.replace(/^[-•●*]\s*/, "")} [${best.id}]`;
   }
 }
